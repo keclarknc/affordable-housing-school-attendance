@@ -1,0 +1,929 @@
+---
+title: "thesis_models"
+output: html_document
+date: "2025-03-14"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+# generalized synthetic control instead of diff-in-diff: 2 schools are not 2 identical units, so parallel trends doesn't hold (explained in thesis)
+
+library(gsynth)
+library(panelView)
+library(tidyverse)
+library(readxl)
+library(openxlsx)
+library(gtsummary)
+```
+
+```{r}
+donor <- read_excel('../data/finaldata.xlsx', sheet = 'finalschooldata')
+factors <- read_excel('../data/factors.xlsx')
+
+donor <- as.data.frame(donor)
+```
+
+```{r}
+donor$ENROLL_PCT_ED <- as.numeric(donor$ENROLL_PCT_ED)
+donor$ENROLL_PCT_WHITE <- as.numeric(donor$ENROLL_PCT_WHITE)
+```
+
+```{r}
+# only schools open since 2004 (data available from then)
+donor <- donor %>%
+  filter(!school_id %in% c(10, 21, 42, 56, 58, 59, 60, 61, 32, 28)) %>%
+  filter(year < 2020) %>%
+  arrange(school_id)
+```
+
+```{r}
+donor <- donor %>%
+  mutate(
+    schools = str_remove(school, "\\b(Elementary School|Elementary|Elem School|ES)\\b") %>%
+      str_trim()
+  )
+```
+
+```{r}
+# treatment timing, all developments
+
+panelview(
+  FIVE_OR_FEWER_PERCENT_ED ~ treatment,
+  data = donor,
+  index = c("schools", "year"),
+  ylab = "School",
+  main = "Treatment Timing by School",
+  axis.lab.gap = 1.4,
+  pre.post = TRUE,
+  legend.labs = c("Control Schools", "Treated Schools (pre-housing)", "Treated Schools (post-housing)", "Missing (Closed)"))
+```
+
+```{r}
+#finding schools missing ED attendance in 2004
+donor %>%
+  filter(year == 2004, is.na(FIVE_OR_FEWER_PERCENT_ED)) %>%
+  pull(school_id)
+```
+
+```{r}
+duplicates <- donor %>%
+  group_by(school_id, year) %>%
+  summarize(count = n(), .groups = 'drop') %>%
+  filter(count > 1)
+
+if (nrow(duplicates) > 0) {
+  print(duplicates)
+} else {
+  print("No duplicates")
+}
+```
+
+```{r}
+donor <- donor %>%
+  arrange(school_id, year) %>%
+  group_by(school_id) %>%
+  fill(FIVE_OR_FEWER_PERCENT_BLACK, .direction = "down") %>%
+  fill(FIVE_OR_FEWER_PERCENT_BLACK, .direction = "up")
+
+sum(is.na(donor$FIVE_OR_FEWER_PERCENT_BLACK))
+```
+
+```{r}
+# Running gsynth on Black attendance rates, no covariates
+system.time(
+  black_basic <- gsynth(
+    FIVE_OR_FEWER_PERCENT_BLACK ~ treatment,
+    data = donor,
+    index = c("school_id", "year"),
+    # na.rm = TRUE,
+    force = "two-way",
+    CV = TRUE,
+    r = c(0, 1),
+    se = TRUE,
+    inference = "parametric",
+    nboots = 1000,
+    min.T0 = 2,
+    parallel = FALSE
+  ))
+
+# covariate options: + ENROLL_PCT_WHITE + FIVE_OR_FEWER_PERCENT_BLACK + FIVE_OR_FEWER_PERCENT_ALL + ENROLL_PCT_ED + under18poverty + medgrossrent + medhouseincome + medpercentrent + black + white + hispanic + vacancyrate + familyrenters,
+```
+
+```{r}
+# weighted averages by enrollment for covariate comparison tables (Table 1, 2 in thesis)
+donor2 <- donor %>%
+  filter(year == 2009)
+results2007 <- donor %>%
+  filter(year == 2007, school_id %in% c(10:56, 1, 3, 4, 7, 8, 20, 26, 41, 39, 60, 27, 45, 11, 18, 54)) %>%
+  group_by(school_id) %>%
+  summarise(
+    AVG_ENROLL_PCT_ED = sum(ENROLL_PCT_ED * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
+    AVG_FIVE_OR_FEWER_PERCENT_ED = sum(FIVE_OR_FEWER_PERCENT_ED * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
+        AVG_ENROLL_PCT_WHITE = sum(ENROLL_PCT_WHITE * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
+            AVG_ENROLL_PCT_BLACK = sum(ENROLL_PCT_BLACK * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
+            AVG_ENROLL_PCT_HISPANIC = sum(ENROLL_PCT_HISPANIC * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
+        AVG_Black = sum(black * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
+            AVG_white = sum(white * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
+            AVG_hispanic = sum(hispanic * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
+            AVG_under18poverty = sum(under18poverty * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
+       AVG_rent = sum(medgrossrent * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
+       AVG_house = sum(medhomevalue * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
+       AVG_inc = sum(medhouseincome * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE)
+
+  )
+
+control_results <- donor %>%
+  filter(year %in% c(2007, 2014), school_id %in% 11:56) %>%
+  group_by(year) %>%
+  summarise(AVG_ENROLL_PCT_ED = sum(ENROLL_PCT_ED * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
+    AVG_FIVE_OR_FEWER_PERCENT_ED = sum(FIVE_OR_FEWER_PERCENT_ED * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
+        AVG_ENROLL_PCT_WHITE = sum(ENROLL_PCT_WHITE * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
+            AVG_ENROLL_PCT_BLACK = sum(ENROLL_PCT_BLACK * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
+            AVG_ENROLL_PCT_HISPANIC = sum(ENROLL_PCT_HISPANIC * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
+        AVG_Black = sum(black * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
+            AVG_white = sum(white * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
+            AVG_hispanic = sum(hispanic * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
+            AVG_under18poverty = sum(under18poverty * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
+       AVG_rent = sum(medgrossrent * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
+       AVG_house = sum(medhomevalue * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
+       AVG_inc = sum(medhouseincome * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE)
+
+  )
+results2007 <- results2007 %>%
+ left_join(donor2 %>% select(school_id, schools), by = "school_id")
+
+```
+
+```{r}
+results2013 <- donor %>%
+  filter(year == 2013, school_id %in% c( 1, 3, 4, 7, 8)) %>%
+  group_by(school_id) %>%
+  summarise(
+    AVG_ENROLL_PCT_ED = sum(ENROLL_PCT_ED * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
+    AVG_FIVE_OR_FEWER_PERCENT_ED = sum(FIVE_OR_FEWER_PERCENT_ED * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
+        AVG_ENROLL_PCT_WHITE = sum(ENROLL_PCT_WHITE * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
+            AVG_ENROLL_PCT_BLACK = sum(ENROLL_PCT_BLACK * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
+            AVG_ENROLL_PCT_HISPANIC = sum(ENROLL_PCT_HISPANIC * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
+        AVG_Black = sum(black * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
+            AVG_white = sum(white * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
+            AVG_hispanic = sum(hispanic * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
+            AVG_under18poverty = sum(under18poverty * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
+       AVG_rent = sum(medgrossrent * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
+       AVG_house = sum(medhomevalue * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
+       AVG_inc = sum(medhouseincome * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE)
+
+  )
+print(results2013)
+```
+
+```{r}
+#ALL developments included
+plot(black_basic, type = "gap", xlim = c(-5, 15))
+```
+
+```{r}
+# Exploring CRCT (state level test scores) as an outcome of interest (abandoned, test retired in 2014)
+crct <- read_excel('../data/lihtceastpoint.xlsx', sheet = 'CRCT')
+crct <- crct %>%
+  filter(year %in% c(2004:2014)) #retired in 2014
+
+df <- crct
+colnames(df) <- sapply(colnames(df), as.character)
+df
+
+df <- df %>%
+  mutate(across(-year, as.character))
+
+df_long <- df %>%
+  pivot_longer(
+    cols = -year,
+    names_to = "unit",
+    values_to = "value"
+  )
+print(df_long)
+```
+
+```{r}
+ggplot(df_long, aes(x = year, y = value, group = unit, color = unit)) +
+  geom_line() +
+  geom_point() +
+  labs(title = "Yearly Values by Unit",
+       x = "Year",
+       y = "Value",
+       color = "Unit") +
+  theme_minimal()
+```
+
+```{r}
+specific_units <- c("Brookview", "gullatt", "h e holmes", "renaissance", "c12")
+df_long <- df_long %>%
+  mutate(group_color = ifelse(unit %in% specific_units, "steelblue4", "grey"))
+```
+
+```{r}
+write.xlsx(df_long, "../output/longdf.xlsx")
+```
+
+```{r}
+# thesis Figure 3
+ggplot(df_long, aes(x = year, y = value, group = unit, color = group_color)) +
+  geom_line() +
+  geom_point() +
+  labs(title = "CRCT 3rd Grade Reading Proficiency Scores in FCS",
+       x = "Year",
+       y = "% Students Proficient",
+       color = "Unit Group") +
+  theme_minimal() +
+  scale_color_manual(values = c("steelblue4" = "steelblue4", "grey" = "grey"),
+                     labels = c("Control Schools", "Treated Schools")) +
+  theme( axis.text.y = element_text(size = 6),
+legend.position = "right")
+ # theme(legend.position = "none")
+```
+
+```{r}
+# filling gaps in school data with closest reported year
+
+fill_cols <- c(
+  "FIVE_OR_FEWER_PERCENT_BLACK", "ENROLL_PCT_BLACK", "ENROLL_PCT_HISPANIC",
+  "under18poverty", "medgrossrent", "medhouseincome",
+  "black", "FIVE_OR_FEWER_PERCENT_ALL", "FIVE_OR_FEWER_PERCENT_ED",
+  "ENROLL_PCT_ED", "ENROLL_PCT_WHITE", "medpercentrent",
+  "white", "hispanic", "vacancyrate",
+  "familyrenters", "OVER_15_PERCENT_ALL", "OVER_15_PERCENT_ED",
+  "OVER_15_PERCENT_BLACK", "STUDENT_COUNT_ALL"
+)
+
+donor <- donor %>%
+  arrange(school_id, year) %>%
+  group_by(school_id) %>%
+  fill(all_of(fill_cols), .direction = "downup")
+```
+
+```{r}
+# Black strong attendance, all developments, with covariates
+
+system.time(
+  black_covariates <- gsynth(
+    FIVE_OR_FEWER_PERCENT_BLACK ~ treatment +  ENROLL_PCT_BLACK + ENROLL_PCT_HISPANIC +
+      under18poverty + medhouseincome + medgrossrent + black + ENROLL_PCT_WHITE + ENROLL_PCT_ED,
+    data = donor,
+    index = c("school_id", "year"),
+    # na.rm = TRUE,
+    force = "two-way",
+    CV = TRUE,
+    r = c(0, 2),
+    se = FALSE, # for now
+    inference = "parametric",
+    nboots = 1000,
+    min.T0 = 4,
+    parallel = FALSE
+  ))
+
+```
+
+```{r}
+plot(black_basic, type = "counterfactual", xlim = c(-10, 12))
+plot(black_covariates, type = "counterfactual", raw = 'all', xlim = c(-7, 12)) # 1 year later, longer pre-period to generate stronger match
+```
+
+```{r}
+# Only family housing, no HFOP (senior housing)
+donorf <- donor %>%
+  filter(school_id != 5) %>%
+  filter(school_id != 2) %>%
+    filter(school_id != 6) %>%
+  filter(school_id != 9)
+
+donorf <- as.data.frame(donorf)
+```
+
+```{r}
+# thesis Figure 6 (p. 30)
+png("../output/panelview_plot2.png", width = 1300, height = 1400)
+panelview(
+  FIVE_OR_FEWER_PERCENT_ED ~ treatment,
+  data = donorf,
+  index = c("schools", "year"),
+  ylab = "Elementary School",
+  main = "Family Development Treatment Timing by School",
+  axis.lab.gap = 0,
+  by.timing = TRUE,
+  pre.post = TRUE,
+  legend.labs = c("Control Schools", "Treated Schools (pre-housing)", "Treated Schools (post-housing)", "Missing (Closed)"),
+  xlab = "First Treated School Year",
+  cex.main = 40,
+  cex.axis= 20,
+  cex.lab = 25,
+  cex.legend = 20)
+dev.off()
+```
+
+```{r}
+# thesis Figure 11 (p. 41)
+panelview(FIVE_OR_FEWER_PERCENT_BLACK ~ treatment, data = donorf,  index = c("schools","year"), by.timing = TRUE, main = 'Family Developments: Unique Treatment Histories', ylab='Number of Schools', collapse.history = "TRUE",pre.post = TRUE,   legend.labs = c("Control Schools", "Treated Schools (pre-housing)", "Treated Schools (post-housing)", "Missing (Closed)"),
+  xlab = "First Treated School Year",)
+```
+
+```{r}
+panelview(FIVE_OR_FEWER_PERCENT_BLACK ~ treatment + ENROLL_PCT_BLACK + FIVE_OR_FEWER_PERCENT_BLACK,
+          data = donorf,  index = c("school_id","year"), ylab='School',
+          pre.post = TRUE)
+
+panelview(FIVE_OR_FEWER_PERCENT_BLACK ~ treatment, data = donor,  index = c("school_id","year"), by.timing = TRUE, ylab='Number of Schools', collapse.history = "TRUE", pre.post = TRUE)
+panelview(FIVE_OR_FEWER_PERCENT_BLACK ~ treatment, data = donorf,  index = c("school_id","year"), by.timing = TRUE, main = 'Family Developments: Unique Treatment Histories', ylab='Number of Schools', collapse.history = "TRUE",pre.post = TRUE)
+
+panelview(FIVE_OR_FEWER_PERCENT_BLACK ~ treatment, data = donorf,  index = c("school_id","year"), xlab='Year',ylab='% Black Students w/ Strong Attendance', main="Raw Attendance Data" ,type = 'outcome')
+panelview(FIVE_OR_FEWER_PERCENT_BLACK ~ treatment, data = donor,  index = c("school_id","year"), xlab='Year',ylab='% Black Students w/ Strong Attendance', main="Raw Attendance Data (All Developments)" ,type = 'outcome')
+```
+
+```{r}
+# Black strong attendance with covariates, family developments only, through 2015
+donor16 <- donorf %>%
+  filter(year <2016)
+
+system.time(
+  black_family <- gsynth(
+    FIVE_OR_FEWER_PERCENT_BLACK ~ treatment +  ENROLL_PCT_BLACK + ENROLL_PCT_HISPANIC + ENROLL_PCT_WHITE + ENROLL_PCT_ED + under18poverty + medhouseincome + medgrossrent + black  + white + hispanic,
+    data = donor16,
+    index = c("school_id", "year"),
+    # na.rm = TRUE,
+    force = "two-way",
+    CV = TRUE,
+    r = c(0, 1),
+    se = TRUE,
+    inference = "parametric",
+    nboots = 1000,
+    min.T0 = 2,
+    parallel = TRUE
+  ))
+```
+
+```{r}
+# drop 2020 onward (COVID disrupted attendance data, thesis Figure 4)
+donorf <- donorf %>%
+  filter(year <2020)
+```
+
+```{r}
+system.time(
+  ed_family_main<- gsynth(
+   FIVE_OR_FEWER_PERCENT_ED ~ treatment +  ENROLL_PCT_BLACK + ENROLL_PCT_HISPANIC + ENROLL_PCT_WHITE + ENROLL_PCT_ED + under18poverty + medhouseincome + medgrossrent + black  + white + hispanic,
+    data = donorf,
+    index = c("school_id", "year"),
+    force = "two-way",
+    CV = TRUE,
+    r = c(0, 1),
+    se = TRUE,
+    inference = "parametric",
+    nboots = 1000,
+    min.T0 = 2,
+    parallel = TRUE
+  ))
+```
+
+```{r}
+# thesis Table 4 / Appendix Table 5
+print(ed_family_main)
+```
+
+```{r}
+plot(ed_family_main, type = "counterfactual", raw = 'all', xlim = c(-3, 8))
+# thesis Figure 11 (p. 44)
+plot(ed_family_main, type = "gap") #strong attendance/main model
+```
+
+```{r}
+# thesis Table 5 / Appendix Table 4 (implied weights)
+load <- as.data.frame(ed_family_main$wgt.implied)
+print(load)
+write.xlsx(load, '../output/factors.xlsx')
+```
+
+```{r}
+# quality testing
+
+print(class(donorf$school_id))
+donorf$school_id <- as.integer(donorf$school_id)
+donorf$year <- as.integer(donorf$year)
+```
+
+```{r}
+duplicates <- donorf %>%
+  group_by(school_id, year) %>%
+  summarise(count = n(), .groups = 'drop') %>%
+  filter(count > 1)
+
+if(nrow(duplicates) > 0) {
+  print("Found duplicates:")
+  print(duplicates)
+} else {
+  print("No duplicates found.")
+}
+
+control_ids <- unique(donorf$school_id[donorf$treatment == 0 & donorf$school_id %in% 11:60])
+
+print(control_ids)
+```
+
+```{r}
+# only the 3 nearest neighbors placebo: as if they got housing in 2009
+
+set_treatment <- function(df, target_school_ids, start_treatment_year) {
+  df %>%
+    mutate(treatment = ifelse(school_id %in% target_school_ids & year >= start_treatment_year, 1, treatment)) %>%
+    mutate(treatment = ifelse(school_id %in% target_school_ids & year < start_treatment_year, 0, treatment))
+}
+
+donorf <- donorf %>%
+  set_treatment(1, 2009) %>%
+  set_treatment(3, 2012) %>%
+  set_treatment(7, 2009) %>%
+  set_treatment(4, 2009) %>%
+  set_treatment(8, 2011)
+
+check_changes <- donorf %>%
+  filter(school_id %in% 8)
+
+print(check_changes)
+
+donorc <- donorf %>%
+  set_treatment(c(12, 15, 17), 2009)
+
+check_changes <- donorc %>%
+  filter(school_id %in% c(12, 15, 17))
+
+print(check_changes)
+```
+
+```{r}
+# only control schools, on neighbor-placebo data
+donorc <- donorc %>%
+  filter(school_id > 10) %>%
+  filter(year <2016)
+
+placebo_neighbors <- gsynth(
+    FIVE_OR_FEWER_PERCENT_ED ~ treatment + ENROLL_PCT_BLACK + ENROLL_PCT_HISPANIC + ENROLL_PCT_WHITE + ENROLL_PCT_ED + under18poverty + medhouseincome + medgrossrent + black + white + hispanic,
+    data = donorc,
+    index = c("school_id", "year"),
+    force = "two-way",
+    CV = TRUE,
+    r = c(0, 1),
+    se = TRUE,
+    inference = "parametric",
+    nboots = 1000,
+    min.T0 = 2,
+    parallel = TRUE)
+```
+
+```{r}
+donorp <- donorf %>%
+  mutate(treatment = 0)
+```
+
+```{r}
+# testing placebo setup on 1 school first
+valid_school_ids <- 41
+  #setdiff(10:57, c(1, 3, 4, 7, 8, 20, 21, 26, 27, 28, 32, 33, 39, 42, 56))
+
+att_results <- list()
+
+for (i in valid_school_ids) {
+  donorp <- donorp %>%
+    set_treatment(i, 2008)
+
+  if (!any(donorp$treatment == 1, na.rm = TRUE)) {
+    next
+  }
+
+  placebo_fit <- tryCatch({
+    gsynth(
+      FIVE_OR_FEWER_PERCENT_ED ~ treatment + ENROLL_PCT_BLACK + ENROLL_PCT_HISPANIC + ENROLL_PCT_WHITE + ENROLL_PCT_ED + under18poverty + medhouseincome + medgrossrent + black + white + hispanic,
+      data = donorp,
+      index = c("school_id", "year"),
+      force = "two-way",
+      CV = TRUE,
+      r = c(0, 1),
+      se = TRUE,
+      inference = "parametric",
+      nboots = 1000,
+      min.T0 = 2,
+      parallel = TRUE
+    )
+  }, error = function(e) {
+    message("error with school_id = ", i, ": ", e$message)
+    NULL
+  })
+
+ att_results[[as.character(i)]] <- placebo_fit$att
+
+  }
+
+print(att_results)
+print(placebo_fit)
+```
+
+```{r}
+# running placebo gsynth on control schools (open since 2004)
+
+donorp <- donor %>% #placebos
+  mutate(treatment = 0)
+
+valid_school_ids <- setdiff(1:57, c(1, 3, 4, 7, 8, 20, 21, 26, 27, 28, 32, 33, 39, 42, 56))
+att_results <- list()
+
+for (i in valid_school_ids) {
+  start_treatment_year <- 2008
+
+  donorp <- donor %>%
+    mutate(treatment = ifelse(school_id == i & year >= start_treatment_year, 1, 0))
+
+  gsynth_out <- tryCatch({
+    gsynth(
+      FIVE_OR_FEWER_PERCENT_ED ~ treatment + ENROLL_PCT_BLACK + ENROLL_PCT_HISPANIC + ENROLL_PCT_WHITE + ENROLL_PCT_ED + under18poverty + medhouseincome + medgrossrent + black + white + hispanic,
+      data = donorp,
+      index = c("school_id", "year"),
+      force = "two-way",
+      CV = TRUE,
+      r = c(0, 1),
+      se = FALSE,
+      inference = "parametric",
+      nboots = 1000,
+      min.T0 = 2,
+      parallel = TRUE
+    )
+  }, error = function(e) {
+    message("error with school_id = ", i, ": ", e$message)
+    NULL
+  })
+
+ if (!is.null(gsynth_out)) {
+    att_results[[as.character(i)]] <- data.frame(
+      year = gsynth_out$time + 2007, # newer gsynth gives years relative to treatment (1 = 2008)
+      ATT = gsynth_out$att,
+      AVG = gsynth_out$att.avg,
+      school_id = i
+    )
+  }
+}
+
+all_results <- bind_rows(att_results)
+
+print(head(all_results))
+```
+
+```{r}
+# drop Lake Windward (41): very few ED students, noisy fit
+all_results <- all_results %>%
+  filter(school_id != 41)
+```
+
+```{r}
+ggplot(all_results, aes(x = year, y = ATT, group = school_id, color = as.factor(school_id))) +
+    geom_line() +
+    geom_point() +
+  geom_vline(xintercept = 2008, linetype = "dashed", color = "grey") +
+    labs(title = 'Family Developments ATT Across Schools',
+         x = 'Year',
+         y = '% ED students strong attendance',
+         color = 'School ID') +
+  xlim(2004, 2014) +
+    theme_minimal()
+```
+
+```{r}
+gsynth_outED_data <- data.frame(
+  year = ed_family_main$time,
+  ATT = ed_family_main$att,
+  AVG = ed_family_main$att.avg,
+  school_id = 1
+)
+#shift so treated line starts near 2008 and lines up with placebos (thesis Figure 15 note)
+gsynth_outED_data$year <- gsynth_outED_data$year + 2
+print(gsynth_outED_data)
+```
+
+```{r}
+all_results <- bind_rows(all_results, gsynth_outED_data)
+```
+
+
+```{r}
+donor2 <- donor %>%
+  filter(year == 2009)
+
+factorz <- factors %>%
+  left_join(donor2 %>% select(school_id, schools), by = "school_id") %>%
+  filter (school_id != 10)
+
+write.xlsx(factorz, "../output/factors.xlsx")
+```
+
+```{r}
+year_2008_data <- all_results %>%
+  filter(year == 2008)
+year_2009_data <- all_results %>%
+  filter(year == 2009 | year == 2005)
+
+donor$school_id <- as.character(donor$school_id)
+donor$year <- as.character(donor$year)
+year_2009_data$school_id <- as.character(year_2009_data$school_id)
+year_2009_data$year <- as.character(year_2009_data$year)
+
+yr2010_data <- donor %>%
+  filter(year == "2009" | year == "2005") %>%
+  select(school_id, year, school, ENROLL_PCT_ED, FIVE_OR_FEWER_PERCENT_ED)
+
+# thesis Appendix Table 7
+twoyr_table <- year_2009_data %>%
+  left_join(yr2010_data, by = c("school_id", "year"))
+
+print(twoyr_table)
+```
+
+```{r}
+write.xlsx(twoyr_table, '../output/placeboATT.xlsx')
+```
+
+```{r}
+tbl_summary(twoyr_table)
+```
+
+```{r}
+# thesis Figure 15
+all_results$school_id <- factor(all_results$school_id)
+all_results$school_id <- factor(all_results$school_id, levels = c(setdiff(levels(all_results$school_id), "1"), "1"))
+
+ggplot(all_results, aes(x = year, y = ATT, group = school_id)) +
+  geom_line(aes(color = school_id == 1), size = 1) +
+    geom_vline(xintercept = 2008, linetype = "dashed", color = "deepskyblue") +
+  geom_point(data = subset(all_results, school_id == 1), color = "navyblue", size = 3) +
+  scale_color_manual(values = c("gray", "steelblue4"), labels = c("Control Schools", "Model Results")) +
+  labs(
+    title = 'Family Developments ATT Across Schools',
+    x = 'Year',
+    y = 'ATT on % ED students w/ strong attendance',
+    color = 'School ID'
+  ) +
+  theme_minimal() +
+  xlim(2004, 2013) +
+  ylim(-30, 30) +
+  guides(color = guide_legend(override.aes = list(size = 2)))
+```
+
+```{r}
+print(ed_family_main$att)
+print(ed_family_main$time)
+```
+
+```{r}
+# schools treated in 2007 only- drops Gullatt and Renaissance
+# data is duplicated for 2008 (wasn't reported that year) so it's really 2007
+
+donor8 <- donorf %>%
+  filter(school_id != 3) %>%
+  filter(school_id != 8) %>%
+  filter(year <2016)
+
+ed_family_2007 <- gsynth(
+    FIVE_OR_FEWER_PERCENT_ED ~ treatment + ENROLL_PCT_BLACK + ENROLL_PCT_HISPANIC + ENROLL_PCT_WHITE + ENROLL_PCT_ED + under18poverty + medhouseincome + medgrossrent + black + white + hispanic,
+    data = donor8,
+    index = c("school_id", "year"),
+    force = "two-way",
+    CV = TRUE,
+    r = c(0, 3),
+    se = FALSE,
+    inference = "parametric",
+    nboots = 1000,
+    min.T0 = 4,
+    parallel = TRUE
+  )
+```
+
+```{r}
+# Black strong attendance, family only, all years, with chronic absence as a covariate
+system.time(
+  black_family_c <- gsynth(
+    FIVE_OR_FEWER_PERCENT_BLACK ~ treatment +  ENROLL_PCT_BLACK + ENROLL_PCT_HISPANIC + ENROLL_PCT_WHITE + ENROLL_PCT_ED + under18poverty + medhouseincome + medgrossrent + black  + white + hispanic + OVER_15_PERCENT_ED,
+    data = donorf,
+    index = c("school_id", "year"),
+    # na.rm = TRUE,
+    force = "two-way",
+    CV = TRUE,
+    r = c(0, 3),
+    se = TRUE,
+    inference = "parametric",
+    nboots = 1000,
+    min.T0 = 4,
+    parallel = TRUE
+  ))
+```
+
+```{r}
+# Black strong attendance, same setup as ed_family_main (thesis Figure 13, Appendix Table 6)
+system.time(
+  black_family_main <- gsynth(
+    FIVE_OR_FEWER_PERCENT_BLACK ~ treatment + ENROLL_PCT_BLACK + ENROLL_PCT_HISPANIC + ENROLL_PCT_WHITE + ENROLL_PCT_ED + under18poverty + medhouseincome + medgrossrent + black + white + hispanic,
+    data = donorf,
+    index = c("school_id", "year"),
+    force = "two-way",
+    CV = TRUE,
+    r = c(0, 1),
+    se = TRUE,
+    inference = "parametric",
+    nboots = 1000,
+    min.T0 = 2,
+    parallel = TRUE
+  ))
+```
+
+```{r}
+# thesis Appendix Table 6
+print(black_family_main)
+
+# thesis Figure 13
+plot(black_family_main, type = "gap", xlim = c(-3, 8))
+```
+
+```{r}
+system.time(
+ed_all_developments <- gsynth(
+    FIVE_OR_FEWER_PERCENT_ED ~ treatment + ENROLL_PCT_BLACK + ENROLL_PCT_HISPANIC + ENROLL_PCT_WHITE + ENROLL_PCT_ED + under18poverty + medhouseincome + medgrossrent + black + white + hispanic,
+    data = donor,
+    index = c("school_id", "year"),
+    force = "two-way",
+    CV = TRUE,
+    r = c(0, 1),
+    se = TRUE,
+    inference = "parametric",
+    nboots = 1000,
+    min.T0 = 2,
+    parallel = TRUE
+  ))
+```
+
+```{r}
+# no covariates
+
+system.time(
+  ed_no_covariates <- gsynth(
+    FIVE_OR_FEWER_PERCENT_ED ~ treatment,
+    data = donorf,
+    index = c("school_id", "year"),
+    # na.rm = TRUE,
+    force = "two-way",
+    CV = TRUE,
+    r = c(0, 1),
+    se = TRUE,
+    inference = "parametric",
+    nboots = 1000,
+    min.T0 = 2,
+    parallel = TRUE
+  ))
+```
+
+```{r}
+# thesis Figure 20
+plot(ed_family_main, id = 1, type = "counterfactual", main = 'Brookview Elementary')
+
+plot(ed_family_main, id = 4, type = "counterfactual", main = 'H. E. Holmes Elementary')
+plot(ed_family_main, id = 8, type = "counterfactual", main = 'Renaissance Elementary')
+# thesis Figure 19
+plot(ed_family_main, id = 7, type = "counterfactual", main = 'Randolph Elementary')
+
+plot(ed_family_main, id = 3, type = "counterfactual", main = 'Gullatt Elementary')
+```
+
+```{r}
+# gullatt- id 3 and 7yr before, 2011 treated
+# brookview- id 1 and 3yr before, 2007 treated
+# HE Holmes- id 4 and 3yr before, 2007 treated
+# randolph- id 7 and 3yr before, 2007 treated
+# renaissance- id 8 and 3yr before, 2010 treated
+
+
+gullatt <- donorf %>%
+  filter(school_id != 1) %>%
+  filter(school_id != 4) %>%
+    filter(school_id != 7) %>%
+  filter(school_id != 8)
+
+ren <- donorf %>%
+  filter(school_id != 1) %>%
+  filter(school_id != 4) %>%
+    filter(school_id != 7) %>%
+  filter(school_id != 3)
+
+ren <- ren %>%
+  set_treatment(8, 2010)
+```
+
+```{r}
+system.time(
+  ed_gullatt <- gsynth(
+    FIVE_OR_FEWER_PERCENT_ED ~ treatment +  ENROLL_PCT_BLACK + ENROLL_PCT_HISPANIC + ENROLL_PCT_WHITE + ENROLL_PCT_ED + under18poverty + medhouseincome + medgrossrent + black  + white + hispanic,
+    data = gullatt,
+    index = c("school_id", "year"),
+    # na.rm = TRUE,
+    force = "two-way",
+    CV = TRUE,
+    r = c(0, 5),
+    se = FALSE,
+    inference = "parametric",
+    nboots = 1000,
+    min.T0 = 6,
+    parallel = TRUE
+  ))
+```
+
+```{r}
+system.time(
+  ed_renaissance <- gsynth(
+    FIVE_OR_FEWER_PERCENT_ED ~ treatment +  ENROLL_PCT_BLACK + ENROLL_PCT_HISPANIC + ENROLL_PCT_WHITE + ENROLL_PCT_ED + under18poverty + medhouseincome + medgrossrent + black  + white + hispanic,
+    data = ren,
+    index = c("school_id", "year"),
+    # na.rm = TRUE,
+    force = "two-way",
+    CV = TRUE,
+    r = c(0, 1),
+    se = FALSE,
+    inference = "parametric",
+    nboots = 1000,
+    min.T0 = 2,
+    parallel = TRUE
+  ))
+```
+
+```{r}
+system.time(
+  ed_chronic_absence<- gsynth(
+   OVER_15_PERCENT_ED ~ treatment +  ENROLL_PCT_BLACK + ENROLL_PCT_HISPANIC + ENROLL_PCT_WHITE + ENROLL_PCT_ED + under18poverty + medhouseincome + medgrossrent + black  + white + hispanic,
+    data = donorf,
+    index = c("school_id", "year"),
+    # na.rm = TRUE,
+    force = "two-way",
+    CV = TRUE,
+    r = c(0, 1),
+    se = TRUE,
+    inference = "parametric",
+    nboots = 1000,
+    min.T0 = 2,
+    parallel = TRUE
+  ))
+```
+
+```{r}
+print(ed_no_covariates)
+```
+
+```{r}
+# final thesis figures
+
+# thesis Figure 12
+plot(ed_family_main, type = "counterfactual", raw = 'all', xlim = c(-3, 8), main = 'Family Developments ATT', ylab = '% ED students strong attendance')
+plot(ed_family_main, type = "gap", xlim = c(-3, 8), main = 'Family Developments ATT- With Error')
+
+plot(ed_no_covariates, type = "counterfactual", raw = 'all', xlim = c(-3, 8), main = 'ATT- No covariates', ylab = '% ED students strong attendance')
+
+# thesis Figure 14
+plot(placebo_neighbors, type = "counterfactual", raw = 'all', main = 'Placebo Counterfactual- Neighbor Schools (2008)', ylab = '% ED students strong attendance')
+
+plot(ed_family_2007, type = "counterfactual", raw = 'all', main = 'Schools with Family Developments (2008)', ylab = '% ED students strong attendance') #only 2007
+# thesis Figure 17
+plot(ed_family_2007, id = 4, type = "counterfactual", raw = 'band', main = 'H. E. Holmes Elementary', ylab = '% ED students strong attendance')
+# thesis Figure 18
+plot(ed_renaissance, type = "counterfactual", raw = 'band', main = 'Renaissance Elementary', ylab = '% ED students strong attendance')
+
+# thesis Figure 16
+plot(ed_family_main, id = 3, type = "counterfactual", main = 'Gullatt Elementary', ylab = '% ED students strong attendance')
+
+plot(ed_family_main, id = 1, type = "counterfactual", main = 'Brookview Elementary', ylab = '% ED students strong attendance')
+
+plot(ed_family_2007, id = 7, type = "counterfactual", raw = 'band', main = 'Randolph Elementary', ylab = '% ED students strong attendance')
+```
+
+```{r}
+# examining just Black students (somewhat synonymous since treated schools >95% Black)
+plot(black_family_c, type = "counterfactual", raw = 'all', xlim = c(-3, 8))
+
+plot(ed_gullatt, type = "counterfactual", raw = 'band') #new Gullatt
+```
+
+```{r}
+print(ed_all_developments)
+plot(ed_all_developments, type = "counterfactual", raw = 'all', xlim = c(-3, 8), ylab = '% Ec. Dis. Students w/ Strong Attendance', main = 'ATT for All Developments')
+
+# ed_all_developments$est.att
+# ed_all_developments$est.avg
+# ed_all_developments$est.beta
+```
+
+```{r}
+print(placebo_neighbors)
+# placebo_neighbors$est.att
+print(ed_family_2007)
+# ed_family_2007$est.att
+```

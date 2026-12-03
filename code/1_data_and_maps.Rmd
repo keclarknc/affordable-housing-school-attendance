@@ -1,0 +1,561 @@
+---
+title: "Thesis Data"
+output: html_document
+date: "2025-02-24"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+library(tidyverse)
+library(sf)
+library(mapview)
+library(readxl)
+library(openxlsx)
+library(ggmap)
+library(ggrepel)
+```
+
+## Merging the data
+
+```{r}
+census_data <- read_excel("../data/Processed_Census_Data.xlsx", sheet = "combined")
+tract_data <- read_excel("../data/finaldata.xlsx", sheet = "all") # left join on 'school'
+school_data <- read_excel("../data/finaldata.xlsx", sheet = "schools") # left join on 'school'
+
+merged_data <- left_join(tract_data, school_data, by = 'school')
+
+merged_data <- left_join(merged_data, census_data, by = c("2010_tract", "year"))
+
+print(merged_data)
+
+write.xlsx(merged_data, "../output/all_school_data.xlsx", rowNames = FALSE)
+```
+
+```{r}
+data <- read_excel("../output/all_school_data.xlsx")
+
+filtered_data <- data %>%
+  group_by(school) %>%
+  filter(!duplicated(year)) %>%
+  ungroup()
+
+print(filtered_data)
+
+write.xlsx(filtered_data, "../output/filtered_school_data.xlsx", rowNames = FALSE)
+```
+
+```{r}
+tract_data <- read_excel("../data/schoolunits.xlsx", sheet = "schooldata") # left join on 'school'
+id_data <- read_excel("../data/schoolunits.xlsx", sheet = "IDs") # left join on 'school'
+
+merged_data <- left_join(tract_data, id_data, by = 'school')
+print(merged_data)
+
+write.xlsx(merged_data, "../output/newdata.xlsx", rowNames = FALSE)
+```
+
+```{r}
+school_units <- read_excel("../data/finaldata.xlsx", sheet = "Sheet 1")
+school_data <- read_excel("../data/finaldata.xlsx", sheet = "allschools")
+
+school_units <- school_units %>%
+  select(school_id, year, Liunits, HFOP, rehab, treated, neighbor)
+
+merged_data <- left_join(school_data, school_units, by = c("year", "school_id"))
+
+print(merged_data)
+
+write.xlsx(merged_data, "../output/finalschooldata.xlsx", rowNames = FALSE)
+```
+
+```{r}
+# convert 2020 tracts to 2010 tracts so census years line up
+data_2020 <- read_excel("../data/Processed_Census_Data.xlsx", sheet = "2023")
+crosswalk <- read_excel("../data/updated_crosswalk.xlsx")
+
+data_2020_updated <- data_2020 %>%
+  inner_join(crosswalk, by = "2020_tract") %>%
+  mutate('2020_tract' = `2010_tract`) %>%
+  select(-'2010_tract')
+
+print(data_2020_updated)
+write.xlsx(data_2020_updated, "../output/2020update.xlsx", rowNames = FALSE)
+```
+
+```{r}
+school_data <- read_excel("../data/Processed_Census_Data.xlsx", sheet = "combined")
+
+merged_data <- left_join(merged_data, school_data, by = c("2010_tract", "year"))
+
+print(merged_data)
+
+# write.xlsx(merged_data, "merged_school_data.xlsx", rowNames = FALSE)
+```
+
+```{r}
+file_path <- '../data/thesis.xlsx'
+
+schools <- read_excel('../data/cleanschools.xlsx')
+plot_school <- read_excel('../data/cleanschools.xlsx', sheet = "Sheet2")
+
+print(schools)
+
+housing <- read_excel(file_path, sheet = "housing")
+
+print(housing)
+
+schools$year <- as.integer(schools$LONG_SCHOOL_YEAR)
+```
+
+## Picking treated and control schools
+
+```{r pick-schools, echo=FALSE}
+`%nin%` = Negate(`%in%`) # defining 'not in'
+
+treated_map_schools <- c('Brookview Elementary School',
+                          'Hamilton E. Holmes Elementary',
+                          'Gullatt Elementary School',
+                          'Oakley Elementary School',
+                          'Campbell Elementary School',
+                          'Cliftondale Elementary School',
+                          'Lake Forest Elementary', 'Mimosa Elementary School',
+                          'Parklane Elementary School',
+                          'Tubman Elementary School',
+                          'Renaissance ES',
+                          'Randolph Elementary School',
+                          'Lee Elementary School',
+                          'Stonewall Tell Elementary School')
+
+attendance_plot_schools <- c(treated_map_schools,
+                          'College Park Elementary School',
+                          'Heritage Elementary School',
+                          'Findley Oaks Elementary School',
+                          'Vickery Mill Elementary',
+                          'Palmetto Elementary School')
+
+treatment_schools <- plot_school %>%
+  filter(school %in% treated_map_schools)
+
+control_schools <- plot_school %>%
+  filter(school %nin% treated_map_schools)
+
+schools_attendance <- schools %>%
+  filter(INSTN_NAME %in% attendance_plot_schools & year <= 2019) # stop before COVID data interference
+
+schools_enrollment <- schools %>%
+  filter(INSTN_NAME %in% attendance_plot_schools)
+```
+
+```{r attendance-black, echo=FALSE}
+ggplot(data = schools_attendance, aes(x = year, y = OVER_15_PERCENT_BLACK, color = INSTN_NAME)) +
+  geom_line() +
+  labs(title = "% Black Students Missing Over 15% School Days",
+       x = "School Year",
+       y = "% Black Students Missing Over 15% School Days",
+       color = "School") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1)) +
+  scale_x_continuous(breaks = seq(min(schools_attendance$year), max(schools_attendance$year), by = 1)) +
+  scale_y_continuous(trans = 'log10') # large gaps between predominantly Black schools and other schools
+```
+
+## Exploring locations - maps
+
+```{r map-approved-rejected, echo=FALSE}
+schools_sf <- st_as_sf(plot_school, coords = c("longitude","latitude"),
+  crs = 4326)
+
+housing_sf <- st_as_sf(housing, coords = c("longitude","latitude"),
+  crs = 4326)
+
+approvedhousing <- housing_sf %>% filter(approved == 1)
+rejected <- housing_sf %>% filter(approved == 0)
+
+mapview(schools_sf, layer.name = "Schools", col.regions = "blue", cex = 3) +
+  mapview(approvedhousing, layer.name = "Housing", col.regions = 'green', cex = 3) +
+  mapview(rejected, layer.name = "Rejects", col.regions = 'red', cex = 3)
+```
+
+```{r map-treated-donor, echo=FALSE}
+hfop <- housing_sf %>% filter(HFOP == 1)
+family <- housing_sf %>% filter(HFOP == 0)
+
+control_sf <- st_as_sf(control_schools, coords = c("longitude","latitude"),
+  crs = 4326)
+treatment_sf <- st_as_sf(treatment_schools, coords = c("longitude","latitude"),
+  crs = 4326)
+
+mapview(control_sf, layer.name = "Donor Schools", col.regions = "blue", cex = 3) +
+  mapview(treatment_sf, layer.name = "Treated schools", col.regions = "green", cex = 4) +
+  mapview(hfop, layer.name = "HFOP", col.regions = 'black', cex = 3) +
+  mapview(family, layer.name = "Family", col.regions = 'pink', cex = 4)
+```
+
+## Final map: schools and housing
+
+```{r}
+schools_sf <- bind_rows(
+  control_sf %>% mutate(treatment_status = "Donor"),
+  treatment_sf %>% mutate(treatment_status = "Treated")
+)
+
+schools_df <- schools_sf %>%
+  mutate(lon = st_coordinates(.)[,1],
+         lat = st_coordinates(.)[,2])
+
+hfop_df <- hfop %>%
+  mutate(lon = st_coordinates(.)[,1],
+         lat = st_coordinates(.)[,2])
+
+family_df <- family %>%
+  mutate(lon = st_coordinates(.)[,1],
+         lat = st_coordinates(.)[,2])
+```
+
+```{r}
+hfop_df <- hfop_df %>% mutate(housing_type = "HFOP")
+family_df <- family_df %>% mutate(housing_type = "Family")
+
+housing_df <- bind_rows(hfop_df, family_df)
+```
+
+```{r}
+school_districts <- st_read("../data/tl_2022_13_unsd/tl_2022_13_unsd.shp")
+fulton_schools <- school_districts[grepl("Fulton", school_districts$NAME, ignore.case = TRUE), ]
+```
+
+```{r}
+fulton_schools <- st_transform(fulton_schools, crs = 4326)
+```
+
+```{r}
+register_stadiamaps(key = Sys.getenv("STADIA_MAPS_KEY"))
+
+schools_df <- schools_df %>%
+  mutate(
+    schools = str_remove(school, "\\b(Elementary School|Elementary|Elem School|ES)\\b") %>%
+      str_trim()
+  )
+```
+
+```{r}
+# thesis Figure 10: center for North Fulton map
+# center_lon <- -84.29513
+# center_lat <- 34.01192
+
+# thesis Figure 9: center for South Fulton map
+center_lon <- -84.53550
+center_lat <- 33.63027
+
+bbox <- c(
+  left = center_lon - 0.21,
+  bottom = center_lat - 0.12,
+  right = center_lon + 0.15,
+  top = center_lat + 0.1
+)
+
+atlanta_map <- get_stadiamap(
+  bbox = bbox,
+  zoom = 12,
+  maptype = "alidade_smooth",
+  crop = TRUE
+)
+```
+
+```{r}
+bbox <- attr(atlanta_map, "bb")
+map_bbox <- st_as_sfc(st_bbox(c(
+  xmin = bbox$ll.lon,
+  ymin = bbox$ll.lat,
+  xmax = bbox$ur.lon,
+  ymax = bbox$ur.lat
+), crs = 4326))
+```
+
+```{r}
+# shading areas outside FCS district
+map_bbox <- st_transform(map_bbox, crs = 4326)
+fulton_union <- st_union(fulton_schools)
+mask <- st_difference(map_bbox, fulton_union)
+```
+
+```{r}
+school_map <- ggmap(atlanta_map) +
+
+  geom_point(
+    data = housing_df,
+    aes(x = lon, y = lat, shape = housing_type, color = housing_type),
+    size = 6, alpha = 0.8
+  ) +
+
+  geom_point(
+    data = schools_df,
+    aes(x = lon, y = lat, color = treatment_status, shape = treatment_status),
+    size = 6
+  ) +
+
+  geom_text_repel(
+    data = schools_df,
+    aes(x = lon, y = lat, label = schools),
+    size = 4,
+    fontface = "bold",
+    family = "Helvetica",
+    color = "black",
+    max.overlaps = 50,
+    nudge_y = -0.002,
+    box.padding = 0.3,
+    point.padding = 0.3
+  ) +
+
+  scale_color_manual(
+    values = c(
+      "HFOP" = "black",
+      "Family" = "#39AD48",
+      "Donor" = "deepskyblue4",
+      "Treated" = "#FFD700"
+    ),
+    labels = c(
+      "HFOP" = "Senior",
+      "Family" = "Family",
+      "Donor" = "Control School",
+      "Treated" = "Treated School"
+    )
+  ) +
+
+  scale_shape_manual(
+    values = c(
+      "HFOP" = 18,
+      "Family" = 20,
+      "Donor" = 17,
+      "Treated" = 17
+    ),
+    labels = c(
+      "HFOP" = "Senior",
+      "Family" = "Family",
+      "Donor" = "Control School",
+      "Treated" = "Treated School"
+    )
+  ) +
+
+  labs(
+    color = "Type",
+    shape = "Type"
+  ) +
+
+  theme_void() +
+
+  theme(
+    legend.position = "inside",
+    legend.position.inside = c(0.95, 0.05),
+    legend.justification = c(1, 0),
+    legend.margin = margin(4, 4, 4, 4),
+    legend.background = element_rect(
+      fill = "white",
+      color = "gray80",
+      linewidth = 0.3
+    ),
+    legend.title = element_text(face = "bold", family = "Arial"),
+    legend.text = element_text(size = 8, face = "bold", family = "Arial"),
+    legend.key.size = unit(0.5, "lines"),
+    legend.spacing.y = unit(0.3, "lines"),
+
+    plot.title = element_text(family = "Arial", face = "bold", size = rel(1.2)),
+
+    panel.grid = element_blank()
+  )
+```
+
+```{r}
+map <- school_map +
+  geom_sf(data = mask, inherit.aes = FALSE, fill = "black", alpha = 0.5, color = NA) +
+  theme(
+    legend.text = element_text(family = "Arial", face = "bold"),
+    legend.title = element_text(family = "Arial", face = "bold"),
+
+    plot.title = element_text(family = "Arial", face = "bold", size = rel(1.5)),
+
+    panel.grid = element_blank()
+  )
+```
+
+```{r}
+# thesis Figure 9
+ggsave(
+  "../output/atlanta_school_map1.png",
+  plot = map,
+  width = 10,
+  height = 7.35,
+  dpi = 300
+)
+```
+
+```{r}
+print(map)
+```
+
+## Matching each treated school to its nearest controls
+
+```{r}
+dist.mat <- st_distance(treatment_sf, control_sf)
+
+nn.index <- apply(dist.mat, 1, function(x) {
+  order(x)[2:3]
+})
+
+nn.dist <- apply(dist.mat, 1, function(x) {
+  sort(x)[2:3]
+})
+
+outcome_df <- data.frame(
+  treatment_index = seq_len(nrow(treatment_sf)),
+  treatment_schools = treatment_sf$school,
+  nearest_neighbor_distance = nn.dist[, 1],
+  second_nearest_neighbor_distance = nn.dist[, 2]
+)
+
+nn.index <- t(nn.index)
+
+outcome_df$nearest_school <- NA
+outcome_df$second_nearest_school <- NA
+
+for (i in 1:nrow(outcome_df)) {
+  nn1_idx <- nn.index[i, 1]
+  nn2_idx <- nn.index[i, 2]
+
+  if (nn1_idx <= nrow(control_sf) && nn2_idx <= nrow(control_sf)) {
+    nearest_school <- control_sf$school[nn1_idx]
+    second_nearest_school <- control_sf$school[nn2_idx]
+
+    outcome_df$nearest_school[i] <- nearest_school
+    outcome_df$second_nearest_school[i] <- second_nearest_school
+  } else {
+    warning(paste("index invalid", i, "nearest:", nn1_idx, "second nearest:", nn2_idx))
+  }
+}
+
+head(outcome_df)
+```
+
+```{r}
+pairs <- list(
+  c('Mount Olive Elementary School', 'Brookview Elementary School'),
+  c('Campbell Elementary School', 'E. C. West Elementary School'),
+  c('Cliftondale Elementary School', 'Liberty Point Elementary School'),
+  c('College Park Elementary School', 'Conley Hills Elementary School'), # 2nd nearest control
+  c('Findley Oaks Elementary School', 'Lake Windward Elementary School'),
+  c('Gullatt Elementary School', 'Liberty Point Elementary School'),
+  c('Hamilton E. Holmes Elementary', 'Oak Knoll Elementary School', 'Liberty Point Elementary School'),
+  c('Lake Forest Elementary', 'Heards Ferry Elementary School'),
+  c('Lee Elementary School', 'Liberty Point Elementary School'),
+  c('Mimosa Elementary School', 'Hembree Springs Elementary School'), # 2nd nearest control
+  c('Oakley Elementary School', 'Nolan Elementary School'),
+  c('Parklane Elementary School', 'Conley Hills Elementary School'),
+  c('Randolph Elementary School', 'Asa Hilliard Elementary School', 'Mount Olive Elementary School'),
+  c('Renaissance ES', 'E. C. West Elementary School'),
+  c('Stonewall Tell Elementary School', 'Feldwood Elementary School'), # 2nd nearest control
+  c('Tubman Elementary School', 'Heritage Elementary School', 'College Park Elementary School') # 2nd nearest control
+)
+```
+
+## Case studies: 2 accepted, 2 rejected developments
+
+```{r case-study-ed, echo=FALSE}
+cases <- schools %>%
+  filter(INSTN_NAME %in% c('Brookview Elementary School',
+                          'Hamilton E. Holmes Elementary',
+                          'Renaissance ES',
+                          'Palmetto Elementary School'))
+
+cases_attend <- cases %>%
+  filter(year <= 2020) # stop before COVID data interference
+
+cases_enroll <- cases %>%
+  filter(year != 2014) # 2014 enrollment data missing
+
+case_plot <- function(data, y, title, y_label, breaks_data = data, y2 = NULL) {
+  p <- ggplot(data = data)
+  if (is.null(y2)) {
+    p <- p + geom_line(aes(x = year, y = .data[[y]], color = INSTN_NAME))
+  } else {
+    p <- p +
+      geom_line(aes(x = year, y = .data[[y]], color = INSTN_NAME), size = 1) +
+      geom_line(aes(x = year, y = .data[[y2]], color = INSTN_NAME), linetype = "dashed", size = 1)
+  }
+  p + # years developments opened
+    geom_vline(xintercept = 2006, linetype = "dashed", color = "red", linewidth = 0.5) +  # brookview
+    geom_vline(xintercept = 2005, linetype = "dashed", color = "red", linewidth = 0.5) +  # brookview
+    geom_vline(xintercept = 2009, linetype = "dashed", color = "purple", linewidth = 0.5) +  # renaissance
+    geom_vline(xintercept = 2011, linetype = "dashed", color = "purple", linewidth = 0.5) +  # renaissance
+    labs(title = title,
+         x = "School Year",
+         y = y_label,
+         color = "School") +
+    theme_minimal() +
+    theme(axis.text.x = element_text(angle = 45, hjust = 1)) +
+    scale_x_continuous(breaks = seq(min(breaks_data$year), max(breaks_data$year), by = 1))
+}
+
+case_plot(cases_attend, "OVER_15_PERCENT_ED", "% Economically Disadvantaged Students Missing Over 15% School Days", "% ED Students")
+```
+
+```{r case-study-black, echo=FALSE}
+case_plot(cases_attend, "OVER_15_PERCENT_BLACK", "% Black Students Missing Over 15% School Days", "% Black Students")
+```
+
+### Enrollment white
+
+```{r}
+schools_enroll <- schools_enrollment %>% filter(year != 2014) # 2014 enrollment data missing
+
+case_plot(schools_enroll, "ENROLL_PCT_WHITE", "% Enrollment White Students", "% White", breaks_data = cases)
+```
+
+### Absent ED with Black
+
+```{r}
+case_plot(cases_attend, "OVER_15_PERCENT_ED", "% of ED & Black Students Missing > 15% School Days (Black = Dash)",
+          "% Students Missing > 15%", y2 = "OVER_15_PERCENT_BLACK")
+```
+
+### Economic disadvantage enrollment
+
+```{r}
+edcases <- cases_enroll %>% filter(year < 2018) # reported by school year, starts getting messed up in year 2019-2020 from COVID
+case_plot(edcases, "ENROLL_PCT_ED", "% Enrollment Economically Disadvantaged", "% ED")
+```
+
+### Enrollment SWD
+
+```{r}
+case_plot(cases_enroll, "ENROLL_PCT_SWD", "% Enrollment Students with Disabilities", "% SWD", breaks_data = cases)
+```
+
+```{r}
+case_plot(cases_attend, "OVER_15_PERCENT_SWD", "% of Students with Disabilities who Missed >15%", "% SWD")
+```
+
+### Comparison - SWD = dash
+
+```{r}
+case_plot(cases_attend, "OVER_15_PERCENT_NOT_SWD", "% of SWD and not SWD missing >15%",
+          "% Students Missing > 15%", y2 = "OVER_15_PERCENT_SWD")
+```
+
+### Enrollment migrant
+
+```{r}
+cases_m <- cases_enroll %>% filter(!is.na(ENROLL_PCT_MIGRANT))
+
+case_plot(cases_m, "ENROLL_PCT_MIGRANT", "% Enrollment Migrants", "% Migrants", breaks_data = cases)
+```
+
+### Enrollment Hispanic
+
+```{r}
+cases_m <- cases_enroll %>% filter(!is.na(ENROLL_PCT_HISPANIC))
+
+case_plot(cases_m, "ENROLL_PCT_HISPANIC", "% Enrollment Hispanic", "% Hispanic", breaks_data = cases)
+```
