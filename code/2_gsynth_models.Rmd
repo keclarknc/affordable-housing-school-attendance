@@ -114,68 +114,46 @@ system.time(
 
 ```{r}
 # weighted averages by enrollment for covariate comparison tables (Table 1, 2 in thesis)
+avg_vars <- c(
+  AVG_ENROLL_PCT_ED = "ENROLL_PCT_ED",
+  AVG_FIVE_OR_FEWER_PERCENT_ED = "FIVE_OR_FEWER_PERCENT_ED",
+  AVG_ENROLL_PCT_WHITE = "ENROLL_PCT_WHITE",
+  AVG_ENROLL_PCT_BLACK = "ENROLL_PCT_BLACK",
+  AVG_ENROLL_PCT_HISPANIC = "ENROLL_PCT_HISPANIC",
+  AVG_Black = "black",
+  AVG_white = "white",
+  AVG_hispanic = "hispanic",
+  AVG_under18poverty = "under18poverty",
+  AVG_rent = "medgrossrent",
+  AVG_house = "medhomevalue",
+  AVG_inc = "medhouseincome"
+)
+
+weighted_avgs <- function(df) {
+  df %>%
+    summarise(across(all_of(avg_vars),
+                     ~ sum(.x * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE)))
+}
+
 donor2 <- donor %>%
   filter(year == 2009)
+
 results2007 <- donor %>%
   filter(year == 2007, school_id %in% c(10:56, 1, 3, 4, 7, 8, 20, 26, 41, 39, 60, 27, 45, 11, 18, 54)) %>%
   group_by(school_id) %>%
-  summarise(
-    AVG_ENROLL_PCT_ED = sum(ENROLL_PCT_ED * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
-    AVG_FIVE_OR_FEWER_PERCENT_ED = sum(FIVE_OR_FEWER_PERCENT_ED * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
-        AVG_ENROLL_PCT_WHITE = sum(ENROLL_PCT_WHITE * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
-            AVG_ENROLL_PCT_BLACK = sum(ENROLL_PCT_BLACK * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
-            AVG_ENROLL_PCT_HISPANIC = sum(ENROLL_PCT_HISPANIC * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
-        AVG_Black = sum(black * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
-            AVG_white = sum(white * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
-            AVG_hispanic = sum(hispanic * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
-            AVG_under18poverty = sum(under18poverty * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
-       AVG_rent = sum(medgrossrent * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
-       AVG_house = sum(medhomevalue * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
-       AVG_inc = sum(medhouseincome * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE)
-
-  )
+  weighted_avgs() %>%
+  left_join(donor2 %>% select(school_id, schools), by = "school_id")
 
 control_results <- donor %>%
   filter(year %in% c(2007, 2014), school_id %in% 11:56) %>%
   group_by(year) %>%
-  summarise(AVG_ENROLL_PCT_ED = sum(ENROLL_PCT_ED * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
-    AVG_FIVE_OR_FEWER_PERCENT_ED = sum(FIVE_OR_FEWER_PERCENT_ED * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
-        AVG_ENROLL_PCT_WHITE = sum(ENROLL_PCT_WHITE * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
-            AVG_ENROLL_PCT_BLACK = sum(ENROLL_PCT_BLACK * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
-            AVG_ENROLL_PCT_HISPANIC = sum(ENROLL_PCT_HISPANIC * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
-        AVG_Black = sum(black * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
-            AVG_white = sum(white * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
-            AVG_hispanic = sum(hispanic * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
-            AVG_under18poverty = sum(under18poverty * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
-       AVG_rent = sum(medgrossrent * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
-       AVG_house = sum(medhomevalue * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
-       AVG_inc = sum(medhouseincome * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE)
+  weighted_avgs()
 
-  )
-results2007 <- results2007 %>%
- left_join(donor2 %>% select(school_id, schools), by = "school_id")
-
-```
-
-```{r}
 results2013 <- donor %>%
-  filter(year == 2013, school_id %in% c( 1, 3, 4, 7, 8)) %>%
+  filter(year == 2013, school_id %in% c(1, 3, 4, 7, 8)) %>%
   group_by(school_id) %>%
-  summarise(
-    AVG_ENROLL_PCT_ED = sum(ENROLL_PCT_ED * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
-    AVG_FIVE_OR_FEWER_PERCENT_ED = sum(FIVE_OR_FEWER_PERCENT_ED * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
-        AVG_ENROLL_PCT_WHITE = sum(ENROLL_PCT_WHITE * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
-            AVG_ENROLL_PCT_BLACK = sum(ENROLL_PCT_BLACK * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
-            AVG_ENROLL_PCT_HISPANIC = sum(ENROLL_PCT_HISPANIC * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
-        AVG_Black = sum(black * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
-            AVG_white = sum(white * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
-            AVG_hispanic = sum(hispanic * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
-            AVG_under18poverty = sum(under18poverty * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
-       AVG_rent = sum(medgrossrent * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
-       AVG_house = sum(medhomevalue * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE),
-       AVG_inc = sum(medhouseincome * STUDENT_COUNT_ALL, na.rm = TRUE) / sum(STUDENT_COUNT_ALL, na.rm = TRUE)
+  weighted_avgs()
 
-  )
 print(results2013)
 ```
 
