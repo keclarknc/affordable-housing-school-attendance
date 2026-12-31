@@ -18,7 +18,7 @@ A new subsidized family housing development in an elementary school zone is asso
 
 *Average treatment effect on the treated from family affordable housing (thesis Figure 12). The solid line is the treated schools' average and the dashed line is the estimated counterfactual (Y(0)). Years are shown relative to when each school received its development.*
 
-To check the results, I ran placebo models on the nearest untreated neighboring schools and on every school in the donor pool. The nearest-neighbor placebo estimated a small negative effect (-0.58%). In the donor pool placebo, the treated model's ATT ranked 4th highest out of 41 trials, and the schools that ranked above it had very small economically disadvantaged (ED) enrollment and noisy attendance data for those students.
+To check the results, I ran placebo models on the nearest untreated neighboring schools and on every school in the donor pool. The nearest-neighbor placebo estimated a small negative effect (-0.58%). In the donor pool placebo, the treated model's ATT ranked 4th highest out of 41 trials, and the schools that ranked above it had very small economically disadvantaged (ED) enrollment and noisy attendance data for those students. After finishing the thesis, I removed the treated schools from the placebo group. With the current gsynth version, 3 of 37 placebos were at least as large as the main result.
 
 ## Data
 

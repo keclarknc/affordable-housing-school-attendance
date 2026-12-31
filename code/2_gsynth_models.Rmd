@@ -9,7 +9,7 @@ knitr::opts_chunk$set(echo = TRUE)
 ```
 
 ```{r}
-# generalized synthetic control instead of diff-in-diff: 2 schools are not 2 identical units, so parallel trends doesn't hold (explained in thesis)
+# schools differ a lot from each other, so I used generalized synthetic control instead of a simple diff-in-diff
 
 library(gsynth)
 library(panelView)
@@ -32,7 +32,7 @@ donor$ENROLL_PCT_WHITE <- as.numeric(donor$ENROLL_PCT_WHITE)
 ```
 
 ```{r}
-# only schools open since 2004 (data available from then)
+# dropping 10 schools, including 3 that already had housing in their first year of data; keeping years before 2020
 donor <- donor %>%
   filter(!school_id %in% c(10, 21, 42, 56, 58, 59, 60, 61, 32, 28)) %>%
   filter(year < 2020) %>%
@@ -459,6 +459,7 @@ placebo_neighbors <- gsynth(
 
 ```{r}
 donorp <- donorf %>%
+  filter(!school_id %in% 1:9) %>%
   mutate(treatment = 0)
 ```
 
@@ -510,13 +511,14 @@ print(placebo_fit)
 donorp <- donor %>% #placebos
   mutate(treatment = 0)
 
-valid_school_ids <- setdiff(1:57, c(1, 3, 4, 7, 8, 20, 21, 26, 27, 28, 32, 33, 39, 42, 56))
+valid_school_ids <- setdiff(10:57, c(20, 21, 26, 27, 28, 32, 33, 39, 42, 56))
 att_results <- list()
 
 for (i in valid_school_ids) {
   start_treatment_year <- 2008
 
   donorp <- donor %>%
+    filter(!school_id %in% 1:9) %>%
     mutate(treatment = ifelse(school_id == i & year >= start_treatment_year, 1, 0))
 
   gsynth_out <- tryCatch({
